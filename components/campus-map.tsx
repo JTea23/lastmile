@@ -1,3 +1,4 @@
+
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
@@ -12,9 +13,7 @@ import {
   type MapSymbolId,
 } from '@/lib/map-symbols'
 
-import type {
-  MapFeature,
-} from '@/lib/supabase/map-features'
+import type { MapFeature } from '@/lib/supabase/map-features'
 
 type MapAction = {
   type: 'zoom-in' | 'zoom-out' | 'locate'
@@ -45,6 +44,12 @@ type CampusMapProps = {
 
 type FeatureLayer = MapLayer
 
+type FocusableFeatureMarker = {
+  marker: L.Marker
+  bounds: L.LatLngBounds
+  layer: FeatureLayer
+}
+
 export function CampusMap({
   activeLayers,
   action,
@@ -64,6 +69,9 @@ export function CampusMap({
     parking: null as unknown as L.LayerGroup,
   })
 
+  // Keep track of feature markers and their actual geographic bounds.
+  const featureMarkersRef = useRef<FocusableFeatureMarker[]>([])
+
   const locationMarkerRef = useRef<L.CircleMarker | null>(null)
   const routeLayerRef = useRef<L.LayerGroup | null>(null)
   const destinationMarkerRef = useRef<L.Marker | null>(null)
@@ -78,9 +86,9 @@ export function CampusMap({
   const toLeafletCoordinates = (
     coordinates: [number, number],
   ): [number, number] => [
-    coordinates[1],
-    coordinates[0],
-  ]
+      coordinates[1],
+      coordinates[0],
+    ]
 
   const getFeatureLayer = (feature: MapFeature): FeatureLayer => {
     if (feature.feature_type === 'restricted_area') {
@@ -130,6 +138,37 @@ export function CampusMap({
       : feature.name
   }
 
+  // Update which feature markers can receive keyboard focus.
+  const updateFocusableMarkers = () => {
+    const map = leafletRef.current
+
+    if (!map) return
+
+    const visibleBounds = map.getBounds()
+
+    featureMarkersRef.current.forEach(({ marker, bounds, layer }) => {
+      const element = marker.getElement()
+
+      if (!element) return
+
+      const layerIsVisible = map.hasLayer(overlaysRef.current[layer])
+      const featureIsVisible = bounds.intersects(visibleBounds)
+
+      const isCurrentlyFocused = element === document.activeElement
+
+      // Don't remove the current focus if the user pans away
+      // while this marker is focused.
+      if (isCurrentlyFocused) return
+
+      const shouldBeFocusable = layerIsVisible && featureIsVisible
+
+      element.setAttribute(
+        'tabindex',
+        shouldBeFocusable ? '0' : '-1',
+      )
+    })
+  }
+
   // Create the Leaflet map and its base tile layer.
   useEffect(() => {
     if (!mapRef.current || leafletRef.current) return
@@ -160,6 +199,9 @@ export function CampusMap({
       leafletModuleRef.current = L
       leafletRef.current = map
 
+      // Recalculate keyboard focus after panning or zooming.
+      map.on('moveend zoomend', updateFocusableMarkers)
+
       setMapReady(true)
     }
 
@@ -173,6 +215,8 @@ export function CampusMap({
       }
 
       locationWatchRef.current = null
+
+      map?.off('moveend zoomend', updateFocusableMarkers)
       map?.remove()
 
       leafletRef.current = null
@@ -180,27 +224,48 @@ export function CampusMap({
       locationMarkerRef.current = null
       routeLayerRef.current = null
       destinationMarkerRef.current = null
+      featureMarkersRef.current = []
+
       setMapReady(false)
     }
   }, [])
 
-  // Create the marker icon using the existing map-symbols definitions.
+  // Create a non-interactive, screen-reader-labeled feature marker.
   const createSymbolMarker = (
     L: typeof import('leaflet'),
     position: L.LatLngExpression,
     symbol: MapSymbol,
     tooltip: string,
   ) => {
-    return L.marker(position, {
+    const marker = L.marker(position, {
       icon: L.divIcon({
         className: 'map-symbol-icon',
-        html: symbolBadgeHtml(symbol),
+
+        // The visual symbol is decorative.
+        html: `<div aria-hidden="true">${symbolBadgeHtml(symbol)}</div>`,
+
         iconSize: [26, 26],
         iconAnchor: [13, 13],
       }),
+
+      // Don't let Leaflet turn the marker into a button.
+      interactive: false,
       keyboard: false,
-      alt: symbol.label,
-    }).bindTooltip(tooltip, { sticky: true })
+    })
+
+    marker.on('add', () => {
+      const element = marker.getElement()
+
+      if (!element) return
+
+      // Use a generic focusable element instead of a button or graphic.
+      element.removeAttribute('role')
+      element.removeAttribute('aria-roledescription')
+      element.setAttribute('tabindex', '-1')
+      element.setAttribute('aria-label', tooltip)
+    })
+
+    return marker
   }
 
   // Build all accessibility feature layers from the Supabase records.
@@ -215,6 +280,7 @@ export function CampusMap({
       fillColor: symbol.fill,
       fillOpacity,
       weight: 2,
+      interactive: false,
     })
 
     const layerGroups: Record<FeatureLayer, L.LayerGroup> = {
@@ -224,6 +290,8 @@ export function CampusMap({
       parking: L.layerGroup(),
     }
 
+    const featureMarkers: FocusableFeatureMarker[] = []
+
     mapFeatures.forEach((feature) => {
       const layerName = getFeatureLayer(feature)
       const symbol = getMapSymbol(getFeatureSymbol(feature))
@@ -231,8 +299,31 @@ export function CampusMap({
       const group = layerGroups[layerName]
       const geometry = feature.geometry
 
+      // Helper to create and register a keyboard-accessible marker.
+      const addFeatureMarker = (
+        position: L.LatLngExpression,
+        bounds: L.LatLngBounds,
+      ) => {
+        const marker = createSymbolMarker(
+          L,
+          position,
+          symbol,
+          tooltip,
+        )
+
+        marker.addTo(group)
+
+        featureMarkers.push({
+          marker,
+          bounds,
+          layer: layerName,
+        })
+      }
+
       if (geometry.type === 'Point') {
         const position = toLeafletCoordinates(geometry.coordinates)
+
+        let featureBounds = L.latLngBounds(position, position)
 
         // The first Lime no-go feature is stored as a point with
         // a radius in its metadata, so render it as a circle.
@@ -242,32 +333,47 @@ export function CampusMap({
         ) {
           const radius = Number(feature.metadata.radius_meters ?? 140)
 
-          L.circle(position, {
+          const circle = L.circle(position, {
             radius,
             ...areaStyle(symbol, 0.55),
-          })
-            .bindTooltip(tooltip, { sticky: true })
-            .addTo(group)
+          }).addTo(group)
+
+          const [latitude, longitude] = position
+
+          const latitudeOffset = radius / 111320
+          const longitudeOffset =
+            radius / (111320 * Math.cos((latitude * Math.PI) / 180))
+
+          featureBounds = L.latLngBounds(
+            [
+              latitude - latitudeOffset,
+              longitude - longitudeOffset,
+            ],
+            [
+              latitude + latitudeOffset,
+              longitude + longitudeOffset,
+            ],
+          )
         }
 
-        createSymbolMarker(L, position, symbol, tooltip).addTo(group)
+        addFeatureMarker(position, featureBounds)
       }
 
       if (geometry.type === 'LineString') {
         const positions = geometry.coordinates.map(toLeafletCoordinates)
 
-        L.polyline(positions, {
+        const line = L.polyline(positions, {
           color: symbol.color,
           weight: 7,
           opacity: 0.85,
-        })
-          .bindTooltip(tooltip, { sticky: true })
-          .addTo(group)
+          interactive: false,
+        }).addTo(group)
 
         // Add a symbol marker at the approximate midpoint of the line.
         if (positions.length > 0) {
           const middle = positions[Math.floor(positions.length / 2)]
-          createSymbolMarker(L, middle, symbol, tooltip).addTo(group)
+
+          addFeatureMarker(middle, line.getBounds())
         }
       }
 
@@ -284,16 +390,12 @@ export function CampusMap({
             symbol,
             feature.feature_type === 'restricted_area' ? 0.65 : 0.7,
           ),
-        )
-          .bindTooltip(tooltip, { sticky: true })
-          .addTo(group)
-
-        createSymbolMarker(
-          L,
-          polygon.getBounds().getCenter(),
-          symbol,
-          tooltip,
         ).addTo(group)
+
+        addFeatureMarker(
+          polygon.getBounds().getCenter(),
+          polygon.getBounds(),
+        )
       }
     })
 
@@ -303,6 +405,7 @@ export function CampusMap({
     })
 
     overlaysRef.current = layerGroups
+    featureMarkersRef.current = featureMarkers
 
     // Only display layers the user has selected.
     Object.entries(layerGroups).forEach(([key, layer]) => {
@@ -310,6 +413,9 @@ export function CampusMap({
         layer.addTo(map)
       }
     })
+
+    // Set the initial Tab order after adding the visible layers.
+    updateFocusableMarkers()
   }, [mapReady, mapFeatures, activeLayers])
 
   // Display the selected destination.
