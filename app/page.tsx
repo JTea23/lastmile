@@ -68,9 +68,25 @@ export default function Page() {
   const campusBuildings = [...new Map([...buildings, ...(openMapBuildings ?? [])].map((building) => [building.name.toLowerCase(), building])).values()].sort((a, b) => a.name.localeCompare(b.name))
   const [startSuggestionsOpen, setStartSuggestionsOpen] = useState(false)
   const [destinationSuggestionsOpen, setDestinationSuggestionsOpen] = useState(false)
+  const [startHighlight, setStartHighlight] = useState(-1)
+  const [destinationHighlight, setDestinationHighlight] = useState(-1)
   const matchingBuildings = (value: string) => value.trim()
     ? campusBuildings.filter((building) => building.name.toLowerCase().includes(value.trim().toLowerCase()))
     : []
+  const handleSuggestionKeyDown = (event: React.KeyboardEvent<HTMLInputElement>, suggestions: Building[], highlight: number, setHighlight: (index: number) => void, select: (building: Building) => void, close: () => void) => {
+    if (event.key === 'ArrowDown' && suggestions.length) {
+      event.preventDefault()
+      setHighlight((highlight + 1) % suggestions.length)
+    } else if (event.key === 'ArrowUp' && suggestions.length) {
+      event.preventDefault()
+      setHighlight((highlight - 1 + suggestions.length) % suggestions.length)
+    } else if (event.key === 'Enter' && suggestions.length && (event.currentTarget.getAttribute('aria-expanded') === 'true')) {
+      event.preventDefault()
+      select(suggestions[highlight] ?? suggestions[0])
+    } else if (event.key === 'Escape') {
+      close()
+    }
+  }
 
   useEffect(() => {
     async function loadFeatures() {
@@ -182,22 +198,17 @@ export default function Page() {
           {activeTab !== 'Routes' && (
             <>
               <form className="create-route-form" onSubmit={generateRoute} aria-label="Create a campus route">
-                <h2>Create route</h2>
+                <div className="route-form-heading"><h2>Create route</h2><select id="route-mode" aria-label="Route type" value={routeMode} onChange={(event) => setRouteMode(event.target.value as RouteMode)}><option value="walking">Walking</option><option value="lime-device">Lime device</option></select></div>
                 <label htmlFor="route-start">Starting location</label>
                 <div className="route-location-field">
-                  <input id="route-start" name="start" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={startSuggestionsOpen && matchingBuildings(routeStart).length > 0} aria-controls="route-start-options" value={routeStart} onFocus={() => setStartSuggestionsOpen(true)} onChange={(event) => { setRouteStart(event.target.value); setStartSuggestionsOpen(true) }} placeholder="Choose a UW building" required />
-                  {startSuggestionsOpen && matchingBuildings(routeStart).length > 0 && <ul className="route-autocomplete" id="route-start-options" role="listbox">{matchingBuildings(routeStart).map((building) => <li key={building.name}><button type="button" role="option" onClick={() => { setRouteStart(building.name); setStartSuggestionsOpen(false) }}>{building.name}</button></li>)}</ul>}
+                  <input id="route-start" name="start" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={startSuggestionsOpen && matchingBuildings(routeStart).length > 0} aria-controls="route-start-options" aria-activedescendant={startSuggestionsOpen && matchingBuildings(routeStart)[startHighlight] ? `start-option-${startHighlight}` : undefined} value={routeStart} onKeyDown={(event) => handleSuggestionKeyDown(event, matchingBuildings(routeStart), startHighlight, setStartHighlight, (building) => { setRouteStart(building.name); setStartSuggestionsOpen(false) }, () => setStartSuggestionsOpen(false))} onFocus={() => setStartSuggestionsOpen(true)} onChange={(event) => { setRouteStart(event.target.value); setStartHighlight(-1); setStartSuggestionsOpen(true) }} placeholder="Choose a UW building" required />
+                  {startSuggestionsOpen && matchingBuildings(routeStart).length > 0 && <ul className="route-autocomplete" id="route-start-options" role="listbox">{matchingBuildings(routeStart).map((building, index) => <li key={building.name}><button id={`start-option-${index}`} type="button" role="option" aria-selected={index === startHighlight} className={index === startHighlight ? 'highlighted' : undefined} tabIndex={-1} onMouseEnter={() => setStartHighlight(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => { setRouteStart(building.name); setStartSuggestionsOpen(false) }}>{building.name}</button></li>)}</ul>}
                   {startSuggestionsOpen && <button className="autocomplete-dismiss" type="button" onClick={() => setStartSuggestionsOpen(false)}>Use typed location</button>}
                 </div>
-                <label htmlFor="route-mode">Route type</label>
-                <select id="route-mode" value={routeMode} onChange={(event) => setRouteMode(event.target.value as RouteMode)}>
-                  <option value="walking">Walking route</option>
-                  <option value="lime-device">Lime device route</option>
-                </select>
                 <label htmlFor="route-destination">Destination</label>
                 <div className="route-location-field">
-                  <input id="route-destination" name="destination" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={destinationSuggestionsOpen && matchingBuildings(routeDestination).length > 0} aria-controls="route-destination-options" value={routeDestination} onFocus={() => setDestinationSuggestionsOpen(true)} onChange={(event) => { setRouteDestination(event.target.value); setDestinationSuggestionsOpen(true) }} placeholder="Choose a UW building" required />
-                  {destinationSuggestionsOpen && matchingBuildings(routeDestination).length > 0 && <ul className="route-autocomplete" id="route-destination-options" role="listbox">{matchingBuildings(routeDestination).map((building) => <li key={building.name}><button type="button" role="option" onClick={() => { setRouteDestination(building.name); setDestinationSuggestionsOpen(false) }}>{building.name}</button></li>)}</ul>}
+                  <input id="route-destination" name="destination" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={destinationSuggestionsOpen && matchingBuildings(routeDestination).length > 0} aria-controls="route-destination-options" aria-activedescendant={destinationSuggestionsOpen && matchingBuildings(routeDestination)[destinationHighlight] ? `destination-option-${destinationHighlight}` : undefined} value={routeDestination} onKeyDown={(event) => handleSuggestionKeyDown(event, matchingBuildings(routeDestination), destinationHighlight, setDestinationHighlight, (building) => { setRouteDestination(building.name); setDestinationSuggestionsOpen(false) }, () => setDestinationSuggestionsOpen(false))} onFocus={() => setDestinationSuggestionsOpen(true)} onChange={(event) => { setRouteDestination(event.target.value); setDestinationHighlight(-1); setDestinationSuggestionsOpen(true) }} placeholder="Choose a UW building" required />
+                  {destinationSuggestionsOpen && matchingBuildings(routeDestination).length > 0 && <ul className="route-autocomplete" id="route-destination-options" role="listbox">{matchingBuildings(routeDestination).map((building, index) => <li key={building.name}><button id={`destination-option-${index}`} type="button" role="option" aria-selected={index === destinationHighlight} className={index === destinationHighlight ? 'highlighted' : undefined} tabIndex={-1} onMouseEnter={() => setDestinationHighlight(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => { setRouteDestination(building.name); setDestinationSuggestionsOpen(false) }}>{building.name}</button></li>)}</ul>}
                   {destinationSuggestionsOpen && <button className="autocomplete-dismiss" type="button" onClick={() => setDestinationSuggestionsOpen(false)}>Use typed location</button>}
                 </div>
                 {routeError && <p className="route-form-error" role="alert">{routeError}</p>}
