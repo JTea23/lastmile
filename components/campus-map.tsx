@@ -13,6 +13,13 @@ import {
   type MapSymbolId,
 } from '@/lib/map-symbols'
 
+import {
+  getFeatureLayer,
+  getFeatureSymbol,
+  getFeatureTooltip,
+  toLeafletCoordinates,
+} from '@/lib/map-feature-utils'
+
 import type { MapFeature } from '@/lib/supabase/map-features'
 
 type MapAction = {
@@ -81,62 +88,6 @@ export function CampusMap({
   const [mapReady, setMapReady] = useState(false)
 
   onLocationErrorRef.current = onLocationError
-
-  // Convert GeoJSON [longitude, latitude] to Leaflet [latitude, longitude].
-  const toLeafletCoordinates = (
-    coordinates: [number, number],
-  ): [number, number] => [
-      coordinates[1],
-      coordinates[0],
-    ]
-
-  const getFeatureLayer = (feature: MapFeature): FeatureLayer => {
-    if (feature.feature_type === 'restricted_area') {
-      return 'no-go'
-    }
-
-    if (
-      feature.feature_type === 'stairs' ||
-      feature.feature_type === 'slope'
-    ) {
-      return 'terrain'
-    }
-
-    if (feature.feature_type === 'parking') {
-      return feature.metadata?.parking_type === 'lime'
-        ? 'lime-parking'
-        : 'parking'
-    }
-
-    // Other feature types are not currently displayed in a layer.
-    return 'parking'
-  }
-
-  const getFeatureSymbol = (feature: MapFeature): MapSymbolId => {
-    if (feature.feature_type === 'restricted_area') {
-      return 'no-go'
-    }
-
-    if (feature.feature_type === 'stairs') {
-      return 'stairs'
-    }
-
-    if (feature.feature_type === 'slope') {
-      return 'slope'
-    }
-
-    if (feature.metadata?.parking_type === 'lime') {
-      return 'lime-parking'
-    }
-
-    return 'parking'
-  }
-
-  const getFeatureTooltip = (feature: MapFeature) => {
-    return feature.description
-      ? `${feature.name} · ${feature.description}`
-      : feature.name
-  }
 
   // Update which feature markers can receive keyboard focus.
   const updateFocusableMarkers = () => {
