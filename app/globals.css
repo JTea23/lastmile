@@ -78,9 +78,13 @@ button, input { font: inherit; } button { cursor: pointer; } button:focus-visibl
   .create-route-form input { height: 30px; padding-inline: 8px; font-size: 11px; }
   .create-route-form label { font-size: 9px; }
   .prototype-filter-panel { left: 10px; right: auto; width: min(280px, calc(100% - 20px)); max-height: min(270px, calc(100dvh - 110px)); padding: 10px; }
+  .prototype-filter-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 8px; align-content: start; }
+  .filter-panel-heading, .filter-help { grid-column: 1 / -1; }
   .filter-panel-heading h2 { font-size: 15px; }
-  .filter-help, .filter-description { display: none; }
-  .filter-option { margin-top: 6px; padding: 7px 8px; }
+  .filter-help { display: block; margin: 3px 0 6px; font-size: 10px; line-height: 1.35; }
+  .filter-description { display: none; }
+  .filter-option { margin-top: 4px; min-width: 0; padding: 7px 6px; gap: 6px; font-size: 9px; }
+  .filter-check { width: 17px; height: 17px; }
   .create-route-submit { grid-column: 1 / -1; min-height: 30px; margin-top: 0; padding-block: 5px; }
   .route-preview { margin-top: 6px; padding: 6px 8px; gap: 7px; }
   .route-icon { width: 26px; height: 26px; }
@@ -130,10 +134,24 @@ button, input { font: inherit; } button { cursor: pointer; } button:focus-visibl
   .route-card { padding: 7px 8px; }
 }
 @media (max-width: 759px) {
-  .routes-sheet { flex: 0 0 auto; max-height: 39vh; padding-top: 10px; padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+  .routes-intro { order: 0; max-height: none; overflow: visible; padding: 6px 14px 2px; }
+  .routes-intro h1 { margin: 0; font-size: 17px; }
+  .routes-sheet { order: 2; flex: 0 0 auto; max-height: 28vh; padding: 4px 12px max(8px, env(safe-area-inset-bottom)); border-radius: 0; }
   .routes-sheet .sheet-handle { display: none; }
-  .routes-sheet .sheet-heading h2 { font-size: 15px; }
-  .route-list-scroll { max-height: calc(39vh - 67px); }
+  .routes-sheet .sheet-heading { margin-bottom: 2px; }
+  .routes-sheet .sheet-heading .section-label { margin-bottom: 2px; }
+  .routes-sheet .sheet-heading h2 { font-size: 14px; }
+  .route-list-scroll { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 8px; max-height: calc(28vh - 48px); padding-top: 0; }
+  .route-group { min-width: 0; }
+  .route-group-title, .route-group-title.recent-title { margin: 4px 0 4px; font-size: 10px; }
+  .route-empty { padding: 6px; font-size: 8px; }
+  .route-card { gap: 1px; margin-top: 4px; padding: 3px; }
+  .route-card-open { gap: 4px; }
+  .route-card-icon { width: 22px; height: 22px; }
+  .route-card-copy strong { font-size: 8px; }
+  .route-card-copy small { font-size: 7px; }
+  .route-favorite, .route-rename, .route-delete { width: 22px; height: 26px; }
+  .route-favorite svg { width: 12px; }
 }
 
 .filter-swatch { flex-shrink: 0; }
@@ -166,7 +184,7 @@ button, input { font: inherit; } button { cursor: pointer; } button:focus-visibl
 .legend-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 11px; line-height: 1.3; }
 .legend-copy small { color: var(--muted); font-size: 10px; }
 @media (min-width: 760px) {
-  .map-bottom-stack { left: auto; right: 22px; bottom: 22px; top: 72px; align-items: flex-end; }
+  .map-bottom-stack { left: auto; right: 22px; bottom: 22px; top: auto; align-items: flex-end; }
   .map-legend { padding: 10px 12px; }
   .legend-copy { font-size: 12px; }
   .legend-copy small { font-size: 11px; }

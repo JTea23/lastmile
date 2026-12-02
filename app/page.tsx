@@ -192,7 +192,7 @@ export default function Page() {
       </header>
 
       <aside className="prototype-sidebar">
-        <section className="prototype-intro">
+        <section className={`prototype-intro ${activeTab === 'Routes' ? 'routes-intro' : ''}`}>
           <h1>Last Mile Navigator</h1>
           <p>{activeTab === 'Routes' ? 'Your saved and recent campus routes' : 'Find the best accessible routes across campus'}</p>
           {activeTab !== 'Routes' && (
@@ -223,10 +223,14 @@ export default function Page() {
             <div className="sheet-handle" aria-hidden="true" />
             <div className="sheet-heading"><div><p className="section-label">ROUTE LIBRARY</p><h2>Your routes</h2></div></div>
             <div className="route-list-scroll">
-              <h3 className="route-group-title">Saved <span>{savedRoutes.length}</span></h3>
-              {savedRoutes.length ? savedRoutes.map((route) => <RouteCard key={`saved-${route.id}`} route={route} onOpen={openRoute} onToggleSaved={toggleSaved} onRename={renameRoute} onDelete={deleteRoute} />) : <p className="route-empty">Save a route from Home to find it here.</p>}
-              <h3 className="route-group-title recent-title">Recent <span>{recentRoutes.length}</span></h3>
-              {recentRoutes.length ? recentRoutes.map((route) => <RouteCard key={`recent-${route.id}`} route={route} onOpen={openRoute} onToggleSaved={toggleSaved} onRename={renameRoute} onDelete={deleteRoute} />) : <p className="route-empty">Routes you open will appear here.</p>}
+              <div className="route-group">
+                <h3 className="route-group-title">Saved <span>{savedRoutes.length}</span></h3>
+                {savedRoutes.length ? savedRoutes.map((route) => <RouteCard key={`saved-${route.id}`} route={route} onOpen={openRoute} onToggleSaved={toggleSaved} onRename={renameRoute} onDelete={deleteRoute} />) : <p className="route-empty">Save a route from Home to find it here.</p>}
+              </div>
+              <div className="route-group">
+                <h3 className="route-group-title recent-title">Recent <span>{recentRoutes.length}</span></h3>
+                {recentRoutes.length ? recentRoutes.map((route) => <RouteCard key={`recent-${route.id}`} route={route} onOpen={openRoute} onToggleSaved={toggleSaved} onRename={renameRoute} onDelete={deleteRoute} />) : <p className="route-empty">Routes you open will appear here.</p>}
+              </div>
             </div>
           </section>
         )}
@@ -251,7 +255,7 @@ export default function Page() {
       </section>
 
       {showFilters && <section className="prototype-filter-panel" aria-label="Map filters">
-        <div className="filter-panel-heading"><div><p className="section-label">MAP FILTERS</p><h2>Show on map</h2></div><button className="close-filter" onClick={() => setShowFilters(false)} aria-label="Close filters"><X /></button></div>
+        <div className="filter-panel-heading"><div><h2>MAP FILTERS</h2></div><button className="close-filter" onClick={() => setShowFilters(false)} aria-label="Close filters"><X /></button></div>
         <p className="filter-help">Toggle layers to highlight accessibility details on the map.</p>
         {filters.map((filter) => <button key={filter.id} className={activeLayers.includes(filter.id) ? `filter-option active ${filter.tone}` : `filter-option ${filter.tone}`} onClick={() => toggleLayer(filter.id)} aria-pressed={activeLayers.includes(filter.id)}><span className={`filter-swatch ${filter.tone}`} /><span className="filter-copy"><span className="filter-label">{filter.label}</span><span className="filter-description">{filter.description}</span></span><span className={activeLayers.includes(filter.id) ? 'filter-check checked' : 'filter-check'} aria-hidden="true">{activeLayers.includes(filter.id) ? '✓' : ''}</span></button>)}
       </section>}
