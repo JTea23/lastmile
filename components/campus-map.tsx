@@ -181,7 +181,6 @@ export function CampusMap({
     }
   }, [])
 
-  // Create a non-interactive, screen-reader-labeled feature marker.
   const createSymbolMarker = (
     L: typeof import('leaflet'),
     position: L.LatLngExpression,
@@ -191,33 +190,48 @@ export function CampusMap({
     const marker = L.marker(position, {
       icon: L.divIcon({
         className: 'map-symbol-icon',
-
-        // The visual symbol is decorative.
         html: `<div aria-hidden="true">${symbolBadgeHtml(symbol)}</div>`,
-
         iconSize: [26, 26],
         iconAnchor: [13, 13],
       }),
-
-      // Don't let Leaflet turn the marker into a button.
-      interactive: false,
+      interactive: true,
       keyboard: false,
-    })
+    }).bindTooltip(tooltip)
 
     marker.on('add', () => {
       const element = marker.getElement()
 
       if (!element) return
 
-      // Use a generic focusable element instead of a button or graphic.
+      // Remove Leaflet's default accessibility roles.
       element.removeAttribute('role')
       element.removeAttribute('aria-roledescription')
+
+      // The marker itself is the accessible representation.
       element.setAttribute('tabindex', '-1')
       element.setAttribute('aria-label', tooltip)
+
+      // Hide the decorative symbol and its contents.
+      element.querySelectorAll('*').forEach((child) => {
+        child.setAttribute('aria-hidden', 'true')
+        child.removeAttribute('role')
+      })
     })
 
     return marker
   }
+
+  const hideShapeFromScreenReader = (layer: L.Layer) => {
+  if (!('getElement' in layer)) return
+
+  const element = (layer as L.Path).getElement()
+
+  if (!element) return
+
+  element.setAttribute('aria-hidden', 'true')
+  element.setAttribute('tabindex', '-1')
+  element.removeAttribute('role')
+}
 
   // Build all accessibility feature layers from the Supabase records.
   useEffect(() => {
@@ -231,7 +245,7 @@ export function CampusMap({
       fillColor: symbol.fill,
       fillOpacity,
       weight: 2,
-      interactive: false,
+      interactive: true,
     })
 
     const layerGroups: Record<FeatureLayer, L.LayerGroup> = {
@@ -287,7 +301,9 @@ export function CampusMap({
           const circle = L.circle(position, {
             radius,
             ...areaStyle(symbol, 0.55),
-          }).addTo(group)
+          }).bindTooltip(tooltip).addTo(group)
+
+          hideShapeFromScreenReader(circle)
 
           const [latitude, longitude] = position
 
@@ -317,8 +333,10 @@ export function CampusMap({
           color: symbol.color,
           weight: 7,
           opacity: 0.85,
-          interactive: false,
-        }).addTo(group)
+          interactive: true,
+        }).bindTooltip(tooltip).addTo(group)
+
+        hideShapeFromScreenReader(line)
 
         // Add a symbol marker at the approximate midpoint of the line.
         if (positions.length > 0) {
@@ -341,7 +359,9 @@ export function CampusMap({
             symbol,
             feature.feature_type === 'restricted_area' ? 0.65 : 0.7,
           ),
-        ).addTo(group)
+        ).bindTooltip(tooltip).addTo(group)
+
+        hideShapeFromScreenReader(polygon)
 
         addFeatureMarker(
           polygon.getBounds().getCenter(),
