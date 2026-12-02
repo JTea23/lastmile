@@ -1,8 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import useSWR from 'swr'
-import { Crosshair, Filter, Heart, Menu, Navigation, Search, Map as MapIcon, Home as HomeIcon, X, Pencil } from 'lucide-react'
+import { Crosshair, Filter, Heart, Menu, Navigation, Map as MapIcon, Home as HomeIcon, X, Pencil } from 'lucide-react'
 import { CampusMap } from '@/components/campus-map'
 import { MapLegend } from '@/components/map-legend'
 import { getMapFeatures, type MapFeature } from '@/lib/supabase/map-features'
@@ -10,7 +10,8 @@ import { getMapFeatures, type MapFeature } from '@/lib/supabase/map-features'
 type Layer = 'no-go' | 'lime-parking' | 'terrain' | 'parking'
 type MapAction = { type: 'zoom-in' | 'zoom-out' | 'locate'; id: number }
 type Building = { name: string; coordinates: [number, number] }
-type Route = { id: string; name: string; layers: Layer[]; accessibleOnly: boolean; saved: boolean; openedAt: number; start?: Building; destination?: Building; geometry?: [number, number][] }
+type RouteMode = 'walking' | 'lime-device'
+type Route = { id: string; name: string; mode: RouteMode; layers: Layer[]; accessibleOnly: boolean; saved: boolean; openedAt: number; start?: Building; destination?: Building; geometry?: [number, number][] }
 const ROUTES_STORAGE_KEY = 'lastmile-routes-v1'
 
 const buildings: Building[] = [
@@ -43,16 +44,20 @@ export default function Page() {
   const [activeTab, setActiveTab] = useState('Home')
   const [activeLayers, setActiveLayers] = useState<Layer[]>([])
   const [showFilters, setShowFilters] = useState(false)
+  const filterButtonRef = useRef<HTMLButtonElement>(null)
+  const closeFilters = () => {
+    setShowFilters(false)
+    filterButtonRef.current?.focus()
+  }
   const [accessibleOnly, setAccessibleOnly] = useState(false)
   const [mapAction, setMapAction] = useState<MapAction | undefined>()
   const [locationError, setLocationError] = useState<string | null>(null)
   const [routes, setRoutes] = useState<Route[]>([])
   const [routesLoaded, setRoutesLoaded] = useState(false)
   const [activeRoute, setActiveRoute] = useState<Route | null>(null)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [selectedBuilding, setSelectedBuilding] = useState<Building | null>(null)
   const [routeStart, setRouteStart] = useState('')
   const [routeDestination, setRouteDestination] = useState('')
+  const [routeMode, setRouteMode] = useState<RouteMode>('walking')
   const [routeError, setRouteError] = useState('')
   const campusBuildingQuery = '[out:json][timeout:20];(way["building"]["name"](47.648, -122.323, 47.662, -122.292);relation["building"]["name"](47.648, -122.323, 47.662, -122.292););out center tags;'
   const { data: openMapBuildings } = useSWR(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(campusBuildingQuery)}`, async (url: string) => {
@@ -68,12 +73,25 @@ export default function Page() {
   const campusBuildings = [...new Map([...buildings, ...(openMapBuildings ?? [])].map((building) => [building.name.toLowerCase(), building])).values()].sort((a, b) => a.name.localeCompare(b.name))
   const [startSuggestionsOpen, setStartSuggestionsOpen] = useState(false)
   const [destinationSuggestionsOpen, setDestinationSuggestionsOpen] = useState(false)
-  const suggestions = searchQuery.trim() && !selectedBuilding
-    ? campusBuildings.filter((building) => building.name.toLowerCase().includes(searchQuery.trim().toLowerCase()))
-    : []
+  const [startHighlight, setStartHighlight] = useState(-1)
+  const [destinationHighlight, setDestinationHighlight] = useState(-1)
   const matchingBuildings = (value: string) => value.trim()
     ? campusBuildings.filter((building) => building.name.toLowerCase().includes(value.trim().toLowerCase()))
     : []
+  const handleSuggestionKeyDown = (event: React.KeyboardEvent<HTMLInputElement>, suggestions: Building[], highlight: number, setHighlight: (index: number) => void, select: (building: Building) => void, close: () => void) => {
+    if (event.key === 'ArrowDown' && suggestions.length) {
+      event.preventDefault()
+      setHighlight((highlight + 1) % suggestions.length)
+    } else if (event.key === 'ArrowUp' && suggestions.length) {
+      event.preventDefault()
+      setHighlight((highlight - 1 + suggestions.length) % suggestions.length)
+    } else if (event.key === 'Enter' && suggestions.length && (event.currentTarget.getAttribute('aria-expanded') === 'true')) {
+      event.preventDefault()
+      select(suggestions[highlight] ?? suggestions[0])
+    } else if (event.key === 'Escape') {
+      close()
+    }
+  }
 
   useEffect(() => {
     async function loadFeatures() {
@@ -107,8 +125,8 @@ export default function Page() {
   const toggleLayer = (layer: Layer) => setActiveLayers((current) => current.includes(layer) ? current.filter((item) => item !== layer) : [...current, layer])
   const addRecent = (route: Route) => setRoutes((current) => [route, ...current.filter((item) => item.id !== route.id)].slice(0, 20))
   const routeKey = (route: Route) => route.start && route.destination
-    ? `${route.start.name.toLowerCase()}|${route.destination.name.toLowerCase()}|${[...route.layers].sort().join(',')}|${route.accessibleOnly}`
-    : `${route.name.toLowerCase()}|${[...route.layers].sort().join(',')}|${route.accessibleOnly}`
+    ? `${route.start.name.toLowerCase()}|${route.destination.name.toLowerCase()}|${route.mode ?? 'walking'}|${[...route.layers].sort().join(',')}|${route.accessibleOnly}`
+    : `${route.name.toLowerCase()}|${route.mode ?? 'walking'}|${[...route.layers].sort().join(',')}|${route.accessibleOnly}`
   const isAlreadySaved = Boolean(activeRoute && routes.some((route) => route.saved && routeKey(route) === routeKey(activeRoute)))
   const saveCurrentRoute = () => {
     if (!activeRoute || isAlreadySaved) return
@@ -128,14 +146,15 @@ export default function Page() {
       setRouteError('Choose two different locations to create a route.')
       return
     }
-    setRouteError('Finding a walking route on mapped campus paths…')
+    setRouteError(`Finding a ${routeMode === 'walking' ? 'walking' : 'Lime device'} route on mapped campus paths…`)
     try {
       const coordinates = `${start.coordinates[1]},${start.coordinates[0]};${destination.coordinates[1]},${destination.coordinates[0]}`
-      const response = await fetch(`https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coordinates}?overview=full&geometries=geojson&steps=false`)
+      const profile = routeMode === 'walking' ? 'routed-foot' : 'routed-bike'
+      const response = await fetch(`https://routing.openstreetmap.de/${profile}/route/v1/driving/${coordinates}?overview=full&geometries=geojson&steps=false`)
       const result = await response.json() as { code?: string; routes?: { geometry?: { coordinates: [number, number][] } }[] }
       const geometry = result.routes?.[0]?.geometry?.coordinates.map(([longitude, latitude]) => [latitude, longitude] as [number, number])
-      if (!response.ok || result.code !== 'Ok' || !geometry?.length) throw new Error('No mapped pedestrian path was returned.')
-      const route: Route = { id: crypto.randomUUID(), name: `${start.name} to ${destination.name}`, layers: [...activeLayers], accessibleOnly, saved: false, openedAt: Date.now(), start, destination, geometry }
+      if (!response.ok || result.code !== 'Ok' || !geometry?.length) throw new Error('No mapped path was returned.')
+      const route: Route = { id: crypto.randomUUID(), name: `${start.name} to ${destination.name}`, mode: routeMode, layers: [...activeLayers], accessibleOnly, saved: false, openedAt: Date.now(), start, destination, geometry }
       setRouteError('')
       setActiveRoute(route)
     } catch {
@@ -174,67 +193,41 @@ export default function Page() {
             </button>
           ))}
         </nav>
+        <div className="prototype-map-controls">
+          <button ref={filterButtonRef} className="filter-pill" onClick={() => setShowFilters((current) => !current)} aria-expanded={showFilters} aria-controls="map-filter-panel"><Filter aria-hidden="true" /> Filter{activeLayers.length > 0 ? ` · ${activeLayers.length}` : ''}</button>
+        </div>
+        <section id="map-filter-panel" className="prototype-filter-panel" aria-label="Map filters" hidden={!showFilters} onKeyDown={(event) => { if (event.key === 'Escape') closeFilters() }}>
+          <div className="filter-panel-heading"><div><h2>MAP FILTERS</h2></div><button className="close-filter" onClick={closeFilters} aria-label="Close filters"><X /></button></div>
+          <p className="filter-help">Toggle layers to highlight accessibility details on the map.</p>
+          {filters.map((filter) => <button key={filter.id} className={activeLayers.includes(filter.id) ? `filter-option active ${filter.tone}` : `filter-option ${filter.tone}`} onClick={() => toggleLayer(filter.id)} aria-pressed={activeLayers.includes(filter.id)}><span className={`filter-swatch ${filter.tone}`} /><span className="filter-copy"><span className="filter-label">{filter.label}</span><span className="filter-description">{filter.description}</span></span><span className={activeLayers.includes(filter.id) ? 'filter-check checked' : 'filter-check'} aria-hidden="true">{activeLayers.includes(filter.id) ? '✓' : ''}</span></button>)}
+        </section>
         <button className="mobile-icon-button" aria-label="Open menu"><Menu /></button>
       </header>
 
       <aside className="prototype-sidebar">
-        <section className="prototype-intro">
+        <section className={`prototype-intro ${activeTab === 'Routes' ? 'routes-intro' : ''}`}>
           <h1>Last Mile Navigator</h1>
           <p>{activeTab === 'Routes' ? 'Your saved and recent campus routes' : 'Find the best accessible routes across campus'}</p>
-          <div className="search-area">
-            <label className="prototype-search">
-              <Menu aria-hidden="true" />
-              <span className="sr-only">Search UW Seattle buildings</span>
-              <input
-                placeholder="Search UW buildings"
-                aria-label="Search UW Seattle buildings"
-                role="combobox"
-                aria-autocomplete="list"
-                aria-expanded={suggestions.length > 0}
-                aria-controls="building-suggestions"
-                value={searchQuery}
-                onChange={(event) => { setSearchQuery(event.target.value); setSelectedBuilding(null) }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') setSearchQuery('')
-                  if (event.key === 'Enter' && suggestions[0]) {
-                    event.preventDefault()
-                    setSelectedBuilding(suggestions[0])
-                    setSearchQuery(suggestions[0].name)
-                  }
-                }}
-              />
-              <Search aria-hidden="true" />
-            </label>
-            {suggestions.length > 0 && (
-              <ul id="building-suggestions" className="building-suggestions" role="listbox" aria-label="UW building suggestions">
-                {suggestions.map((building) => (
-                  <li key={building.name} role="option" aria-selected={selectedBuilding?.name === building.name}>
-                    <button type="button" onClick={() => { setSelectedBuilding(building); setSearchQuery(building.name) }}>{building.name}</button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
           {activeTab !== 'Routes' && (
             <>
               <form className="create-route-form" onSubmit={generateRoute} aria-label="Create a campus route">
-                <h2>Create route</h2>
+                <div className="route-form-heading"><h2>Create route</h2><select id="route-mode" aria-label="Route type" value={routeMode} onChange={(event) => setRouteMode(event.target.value as RouteMode)}><option value="walking">Walking</option><option value="lime-device">Lime device</option></select></div>
                 <label htmlFor="route-start">Starting location</label>
                 <div className="route-location-field">
-                  <input id="route-start" name="start" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={startSuggestionsOpen && matchingBuildings(routeStart).length > 0} aria-controls="route-start-options" value={routeStart} onFocus={() => setStartSuggestionsOpen(true)} onChange={(event) => { setRouteStart(event.target.value); setStartSuggestionsOpen(true) }} placeholder="Choose a UW building" required />
-                  {startSuggestionsOpen && matchingBuildings(routeStart).length > 0 && <ul className="route-autocomplete" id="route-start-options" role="listbox">{matchingBuildings(routeStart).map((building) => <li key={building.name}><button type="button" role="option" onClick={() => { setRouteStart(building.name); setStartSuggestionsOpen(false) }}>{building.name}</button></li>)}</ul>}
+                  <input id="route-start" name="start" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={startSuggestionsOpen && matchingBuildings(routeStart).length > 0} aria-controls="route-start-options" aria-activedescendant={startSuggestionsOpen && matchingBuildings(routeStart)[startHighlight] ? `start-option-${startHighlight}` : undefined} value={routeStart} onKeyDown={(event) => handleSuggestionKeyDown(event, matchingBuildings(routeStart), startHighlight, setStartHighlight, (building) => { setRouteStart(building.name); setStartSuggestionsOpen(false) }, () => setStartSuggestionsOpen(false))} onFocus={() => setStartSuggestionsOpen(true)} onChange={(event) => { setRouteStart(event.target.value); setStartHighlight(-1); setStartSuggestionsOpen(true) }} placeholder="Choose a UW building" required />
+                  {startSuggestionsOpen && matchingBuildings(routeStart).length > 0 && <ul className="route-autocomplete" id="route-start-options" role="listbox">{matchingBuildings(routeStart).map((building, index) => <li key={building.name}><button id={`start-option-${index}`} type="button" role="option" aria-selected={index === startHighlight} className={index === startHighlight ? 'highlighted' : undefined} tabIndex={-1} onMouseEnter={() => setStartHighlight(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => { setRouteStart(building.name); setStartSuggestionsOpen(false) }}>{building.name}</button></li>)}</ul>}
                   {startSuggestionsOpen && <button className="autocomplete-dismiss" type="button" onClick={() => setStartSuggestionsOpen(false)}>Use typed location</button>}
                 </div>
                 <label htmlFor="route-destination">Destination</label>
                 <div className="route-location-field">
-                  <input id="route-destination" name="destination" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={destinationSuggestionsOpen && matchingBuildings(routeDestination).length > 0} aria-controls="route-destination-options" value={routeDestination} onFocus={() => setDestinationSuggestionsOpen(true)} onChange={(event) => { setRouteDestination(event.target.value); setDestinationSuggestionsOpen(true) }} placeholder="Choose a UW building" required />
-                  {destinationSuggestionsOpen && matchingBuildings(routeDestination).length > 0 && <ul className="route-autocomplete" id="route-destination-options" role="listbox">{matchingBuildings(routeDestination).map((building) => <li key={building.name}><button type="button" role="option" onClick={() => { setRouteDestination(building.name); setDestinationSuggestionsOpen(false) }}>{building.name}</button></li>)}</ul>}
+                  <input id="route-destination" name="destination" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={destinationSuggestionsOpen && matchingBuildings(routeDestination).length > 0} aria-controls="route-destination-options" aria-activedescendant={destinationSuggestionsOpen && matchingBuildings(routeDestination)[destinationHighlight] ? `destination-option-${destinationHighlight}` : undefined} value={routeDestination} onKeyDown={(event) => handleSuggestionKeyDown(event, matchingBuildings(routeDestination), destinationHighlight, setDestinationHighlight, (building) => { setRouteDestination(building.name); setDestinationSuggestionsOpen(false) }, () => setDestinationSuggestionsOpen(false))} onFocus={() => setDestinationSuggestionsOpen(true)} onChange={(event) => { setRouteDestination(event.target.value); setDestinationHighlight(-1); setDestinationSuggestionsOpen(true) }} placeholder="Choose a UW building" required />
+                  {destinationSuggestionsOpen && matchingBuildings(routeDestination).length > 0 && <ul className="route-autocomplete" id="route-destination-options" role="listbox">{matchingBuildings(routeDestination).map((building, index) => <li key={building.name}><button id={`destination-option-${index}`} type="button" role="option" aria-selected={index === destinationHighlight} className={index === destinationHighlight ? 'highlighted' : undefined} tabIndex={-1} onMouseEnter={() => setDestinationHighlight(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => { setRouteDestination(building.name); setDestinationSuggestionsOpen(false) }}>{building.name}</button></li>)}</ul>}
                   {destinationSuggestionsOpen && <button className="autocomplete-dismiss" type="button" onClick={() => setDestinationSuggestionsOpen(false)}>Use typed location</button>}
                 </div>
                 {routeError && <p className="route-form-error" role="alert">{routeError}</p>}
                 <button type="submit" className="create-route-submit">Generate route</button>
               </form>
-              <button className="route-preview" onClick={saveCurrentRoute} disabled={!activeRoute || isAlreadySaved}><span className="route-icon"><Navigation /></span><span><strong>{isAlreadySaved ? 'Route already saved' : activeRoute ? 'Save this route' : 'Create a route to save'}</strong><small>{activeRoute ? `${activeRoute.name} · ` : ''}{activeLayers.length + (accessibleOnly ? 1 : 0)} route filters · saved on this device</small></span><Heart aria-hidden="true" /></button>
+              <button className="route-preview" onClick={saveCurrentRoute} disabled={!activeRoute || isAlreadySaved}><span className="route-icon"><Navigation /></span><span><strong>{isAlreadySaved ? 'Route already saved' : activeRoute ? 'Save this route' : 'Create a route to save'}</strong><small>{activeRoute ? `${activeRoute.name} · ${activeRoute.mode === 'lime-device' ? 'Lime device' : 'Walking'} · ` : ''}{activeLayers.length + (accessibleOnly ? 1 : 0)} route filters · saved on this device</small></span><Heart aria-hidden="true" /></button>
             </>
           )}
         </section>
@@ -243,10 +236,14 @@ export default function Page() {
             <div className="sheet-handle" aria-hidden="true" />
             <div className="sheet-heading"><div><p className="section-label">ROUTE LIBRARY</p><h2>Your routes</h2></div></div>
             <div className="route-list-scroll">
-              <h3 className="route-group-title">Saved <span>{savedRoutes.length}</span></h3>
-              {savedRoutes.length ? savedRoutes.map((route) => <RouteCard key={`saved-${route.id}`} route={route} onOpen={openRoute} onToggleSaved={toggleSaved} onRename={renameRoute} onDelete={deleteRoute} />) : <p className="route-empty">Save a route from Home to find it here.</p>}
-              <h3 className="route-group-title recent-title">Recent <span>{recentRoutes.length}</span></h3>
-              {recentRoutes.length ? recentRoutes.map((route) => <RouteCard key={`recent-${route.id}`} route={route} onOpen={openRoute} onToggleSaved={toggleSaved} onRename={renameRoute} onDelete={deleteRoute} />) : <p className="route-empty">Routes you open will appear here.</p>}
+              <div className="route-group">
+                <h3 className="route-group-title">Saved <span>{savedRoutes.length}</span></h3>
+                {savedRoutes.length ? savedRoutes.map((route) => <RouteCard key={`saved-${route.id}`} route={route} onOpen={openRoute} onToggleSaved={toggleSaved} onRename={renameRoute} onDelete={deleteRoute} />) : <p className="route-empty">Save a route from Home to find it here.</p>}
+              </div>
+              <div className="route-group">
+                <h3 className="route-group-title recent-title">Recent <span>{recentRoutes.length}</span></h3>
+                {recentRoutes.length ? recentRoutes.map((route) => <RouteCard key={`recent-${route.id}`} route={route} onOpen={openRoute} onToggleSaved={toggleSaved} onRename={renameRoute} onDelete={deleteRoute} />) : <p className="route-empty">Routes you open will appear here.</p>}
+              </div>
             </div>
           </section>
         )}
@@ -258,24 +255,15 @@ export default function Page() {
           action={mapAction}
           onLocationError={setLocationError}
           route={activeRoute}
-          destination={selectedBuilding}
           mapFeatures={mapFeatures}
         />
         <div className="map-bottom-stack">
           <MapLegend activeLayers={activeLayers} route={activeRoute} />
           {locationError && <p className="location-status" role="status">{locationError}</p>}
         </div>
-        <div className="prototype-map-controls">
-          <button className="filter-pill" onClick={() => setShowFilters((current) => !current)} aria-expanded={showFilters}><Filter aria-hidden="true" /> Filter{activeLayers.length > 0 ? ` · ${activeLayers.length}` : ''}</button>
-        </div>
         <div className="prototype-zoom-controls" aria-label="Map zoom controls"><button onClick={() => triggerMap('zoom-in')} aria-label="Zoom in">+</button><button onClick={() => triggerMap('zoom-out')} aria-label="Zoom out">−</button><button onClick={() => triggerMap('locate')} aria-label="Find my location"><Crosshair /></button></div>
       </section>
 
-      {showFilters && <section className="prototype-filter-panel" aria-label="Map filters">
-        <div className="filter-panel-heading"><div><p className="section-label">MAP FILTERS</p><h2>Show on map</h2></div><button className="close-filter" onClick={() => setShowFilters(false)} aria-label="Close filters"><X /></button></div>
-        <p className="filter-help">Toggle layers to highlight accessibility details on the map.</p>
-        {filters.map((filter) => <button key={filter.id} className={activeLayers.includes(filter.id) ? `filter-option active ${filter.tone}` : `filter-option ${filter.tone}`} onClick={() => toggleLayer(filter.id)} aria-pressed={activeLayers.includes(filter.id)}><span className={`filter-swatch ${filter.tone}`} /><span className="filter-copy"><span className="filter-label">{filter.label}</span><span className="filter-description">{filter.description}</span></span><span className={activeLayers.includes(filter.id) ? 'filter-check checked' : 'filter-check'} aria-hidden="true">{activeLayers.includes(filter.id) ? '✓' : ''}</span></button>)}
-      </section>}
     </main>
   )
 }

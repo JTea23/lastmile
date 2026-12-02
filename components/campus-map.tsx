@@ -33,6 +33,7 @@ type Building = {
 }
 
 type Route = {
+  mode?: 'walking' | 'lime-device'
   layers: MapLayer[]
   accessibleOnly: boolean
   start?: Building
@@ -144,6 +145,10 @@ export function CampusMap({
           attribution: '&copy; OpenStreetMap contributors',
         },
       ).addTo(map)
+
+      map.getContainer().querySelectorAll('.leaflet-control-attribution a').forEach((link) => {
+        link.setAttribute('tabindex', '-1')
+      })
 
       L.control.zoom({ position: 'bottomright' }).addTo(map)
 
@@ -441,7 +446,7 @@ export function CampusMap({
           dashArray: '10 8',
           lineCap: 'round',
         }).bindTooltip(
-          'Walking route on mapped pedestrian paths',
+          route.mode === 'lime-device' ? 'Lime device route on mapped bike paths' : 'Walking route on mapped pedestrian paths',
           { sticky: true },
         ),
 
