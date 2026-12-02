@@ -22,14 +22,11 @@ import {
 
 import type { MapFeature } from '@/lib/supabase/map-features'
 
+import type { Building } from '@/lib/supabase/campus-buildings'
+
 type MapAction = {
   type: 'zoom-in' | 'zoom-out' | 'locate'
   id: number
-}
-
-type Building = {
-  name: string
-  coordinates: [number, number]
 }
 
 type Route = {
@@ -48,6 +45,7 @@ type CampusMapProps = {
   route?: Route | null
   destination?: Building | null
   mapFeatures: MapFeature[]
+  buildings: Building[]
 }
 
 type FeatureLayer = MapLayer
@@ -65,10 +63,12 @@ export function CampusMap({
   route,
   destination,
   mapFeatures,
+  buildings,
 }: CampusMapProps) {
   const mapRef = useRef<HTMLDivElement>(null)
   const leafletRef = useRef<L.Map | null>(null)
   const leafletModuleRef = useRef<typeof import('leaflet') | null>(null)
+  const buildingLayerRef = useRef<L.LayerGroup | null>(null)
 
   const overlaysRef = useRef<Record<FeatureLayer, L.LayerGroup>>({
     'no-go': null as unknown as L.LayerGroup,
@@ -120,6 +120,47 @@ export function CampusMap({
       )
     })
   }
+
+  // Display building footprints from Supabase.
+useEffect(() => {
+  const map = leafletRef.current
+  const L = leafletModuleRef.current
+
+  if (!mapReady || !map || !L) return
+
+  // Remove the previous building layer before creating a new one.
+  buildingLayerRef.current?.removeFrom(map)
+
+  const buildingLayer = L.layerGroup()
+
+  buildings.forEach((building) => {
+    const positions = building.geometry.coordinates.map((polygon) =>
+      polygon.map((ring) => ring.map(toLeafletCoordinates)),
+    )
+
+    L.polygon(positions, {
+      color: '#64748b',
+      weight: 1,
+      opacity: 0.75,
+      fillColor: '#94a3b8',
+      fillOpacity: 0.12,
+      interactive: true,
+    })
+      .bindTooltip(building.name)
+      .addTo(buildingLayer)
+  })
+
+  buildingLayer.addTo(map)
+  buildingLayerRef.current = buildingLayer
+
+  return () => {
+    buildingLayer.removeFrom(map)
+
+    if (buildingLayerRef.current === buildingLayer) {
+      buildingLayerRef.current = null
+    }
+  }
+}, [mapReady, buildings])
 
   // Create the Leaflet map and its base tile layer.
   useEffect(() => {

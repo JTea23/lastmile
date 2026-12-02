@@ -6,25 +6,16 @@ import { Crosshair, Filter, Heart, Menu, Navigation, Map as MapIcon, Home as Hom
 import { CampusMap } from '@/components/campus-map'
 import { MapLegend } from '@/components/map-legend'
 import { getMapFeatures, type MapFeature } from '@/lib/supabase/map-features'
+import {
+  getCampusBuildings,
+  type Building,
+} from '@/lib/supabase/campus-buildings'
 
 type Layer = 'no-go' | 'lime-parking' | 'terrain' | 'parking'
 type MapAction = { type: 'zoom-in' | 'zoom-out' | 'locate'; id: number }
-type Building = { name: string; coordinates: [number, number] }
 type RouteMode = 'walking' | 'lime-device'
 type Route = { id: string; name: string; mode: RouteMode; layers: Layer[]; accessibleOnly: boolean; saved: boolean; openedAt: number; start?: Building; destination?: Building; geometry?: [number, number][] }
 const ROUTES_STORAGE_KEY = 'lastmile-routes-v1'
-
-const buildings: Building[] = [
-  { name: 'Suzzallo Library', coordinates: [47.6553, -122.308] },
-  { name: 'Husky Union Building (HUB)', coordinates: [47.6557, -122.305] },
-  { name: 'Mary Gates Hall', coordinates: [47.6566, -122.3087] },
-  { name: 'Kane Hall', coordinates: [47.6562, -122.307] },
-  { name: 'Odegaard Undergraduate Library', coordinates: [47.6557, -122.3095] },
-  { name: 'Paul G. Allen Center', coordinates: [47.6536, -122.305] },
-  { name: 'The Quad', coordinates: [47.6566, -122.31] },
-  { name: 'IMA', coordinates: [47.653, -122.301] },
-  { name: 'Red Square', coordinates: [47.6558, -122.307] },
-]
 
 const filters: { id: Layer; label: string; description: string; tone: string }[] = [
   { id: 'no-go', label: 'Lime no-go zones', description: "Show zones where Lime bikes and scooters won't work and cannot be parked in", tone: 'coral' },
@@ -59,22 +50,18 @@ export default function Page() {
   const [routeDestination, setRouteDestination] = useState('')
   const [routeMode, setRouteMode] = useState<RouteMode>('walking')
   const [routeError, setRouteError] = useState('')
-  const campusBuildingQuery = '[out:json][timeout:20];(way["building"]["name"](47.648, -122.323, 47.662, -122.292);relation["building"]["name"](47.648, -122.323, 47.662, -122.292););out center tags;'
-  const { data: openMapBuildings } = useSWR(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(campusBuildingQuery)}`, async (url: string) => {
-    const response = await fetch(url)
-    if (!response.ok) throw new Error('Building lookup failed')
-    const data = await response.json() as { elements?: { tags?: { name?: string }; lat?: number; lon?: number; center?: { lat: number; lon: number } }[] }
-    return (data.elements ?? []).flatMap((element) => {
-      const name = element.tags?.name
-      const position = element.center ?? (element.lat !== undefined && element.lon !== undefined ? { lat: element.lat, lon: element.lon } : undefined)
-      return name && position ? [{ name, coordinates: [position.lat, position.lon] as [number, number] }] : []
-    })
-  }, { revalidateOnFocus: false })
-  const campusBuildings = [...new Map([...buildings, ...(openMapBuildings ?? [])].map((building) => [building.name.toLowerCase(), building])).values()].sort((a, b) => a.name.localeCompare(b.name))
   const [startSuggestionsOpen, setStartSuggestionsOpen] = useState(false)
   const [destinationSuggestionsOpen, setDestinationSuggestionsOpen] = useState(false)
   const [startHighlight, setStartHighlight] = useState(-1)
   const [destinationHighlight, setDestinationHighlight] = useState(-1)
+
+  const {
+    data: campusBuildings = [],
+    error: buildingsError,
+  } = useSWR('campus-buildings', getCampusBuildings, {
+    revalidateOnFocus: false,
+  })
+
   const matchingBuildings = (value: string) => value.trim()
     ? campusBuildings.filter((building) => building.name.toLowerCase().includes(value.trim().toLowerCase()))
     : []
@@ -135,6 +122,15 @@ export default function Page() {
     setActiveRoute(route)
   }
   const generateRoute = async (event: React.FormEvent<HTMLFormElement>) => {
+    if (buildingsError) {
+      setRouteError('Could not load UW buildings. Please refresh and try again.')
+      return
+    }
+
+    if (campusBuildings.length === 0) {
+      setRouteError('UW buildings are still loading. Please try again shortly.')
+      return
+    }
     event.preventDefault()
     const start = campusBuildings.find((building) => building.name.toLowerCase() === routeStart.trim().toLowerCase())
     const destination = campusBuildings.find((building) => building.name.toLowerCase() === routeDestination.trim().toLowerCase())
@@ -256,6 +252,7 @@ export default function Page() {
           onLocationError={setLocationError}
           route={activeRoute}
           mapFeatures={mapFeatures}
+          buildings={campusBuildings}
         />
         <div className="map-bottom-stack">
           <MapLegend activeLayers={activeLayers} route={activeRoute} />
