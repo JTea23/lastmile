@@ -146,6 +146,10 @@ export function CampusMap({
         },
       ).addTo(map)
 
+      map.getContainer().querySelectorAll('.leaflet-control-attribution a').forEach((link) => {
+        link.setAttribute('tabindex', '-1')
+      })
+
       L.control.zoom({ position: 'bottomright' }).addTo(map)
 
       leafletModuleRef.current = L
