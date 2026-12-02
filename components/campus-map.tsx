@@ -48,7 +48,7 @@ type CampusMapProps = {
   buildings: Building[]
 }
 
-type FeatureLayer = MapLayer
+type FeatureLayer = MapLayer | 'buildings'
 
 type FocusableFeatureMarker = {
   marker: L.Marker
@@ -70,7 +70,7 @@ export function CampusMap({
   const leafletModuleRef = useRef<typeof import('leaflet') | null>(null)
   const buildingLayerRef = useRef<L.LayerGroup | null>(null)
 
-  const overlaysRef = useRef<Record<FeatureLayer, L.LayerGroup>>({
+  const overlaysRef = useRef<Record<MapLayer, L.LayerGroup>>({
     'no-go': null as unknown as L.LayerGroup,
     'lime-parking': null as unknown as L.LayerGroup,
     terrain: null as unknown as L.LayerGroup,
@@ -98,19 +98,22 @@ export function CampusMap({
 
     const visibleBounds = map.getBounds()
 
-    featureMarkersRef.current.forEach(({ marker, bounds, layer }) => {
+    featureMarkersRef.current.forEach(({ marker, layer }) => {
       const element = marker.getElement()
 
       if (!element) return
 
-      const layerIsVisible = map.hasLayer(overlaysRef.current[layer])
-      const featureIsVisible = bounds.intersects(visibleBounds)
+      const layerIsVisible =
+        layer === 'buildings'
+          ? buildingLayerRef.current !== null &&
+          map.hasLayer(buildingLayerRef.current)
+          : map.hasLayer(overlaysRef.current[layer])
 
-      const isCurrentlyFocused = element === document.activeElement
-
-      // Don't remove the current focus if the user pans away
-      // while this marker is focused.
-      if (isCurrentlyFocused) return
+      // Check the actual keyboard marker position, not the
+      // geographic bounds of the building or feature.
+      const featureIsVisible = visibleBounds.contains(
+        marker.getLatLng(),
+      )
 
       const shouldBeFocusable = layerIsVisible && featureIsVisible
 
@@ -122,45 +125,160 @@ export function CampusMap({
   }
 
   // Display building footprints from Supabase.
-useEffect(() => {
-  const map = leafletRef.current
-  const L = leafletModuleRef.current
+  useEffect(() => {
+    const map = leafletRef.current
+    const L = leafletModuleRef.current
 
-  if (!mapReady || !map || !L) return
+    if (!mapReady || !map || !L) return
 
-  // Remove the previous building layer before creating a new one.
-  buildingLayerRef.current?.removeFrom(map)
+    // Remove the previous building layer.
+    buildingLayerRef.current?.removeFrom(map)
 
-  const buildingLayer = L.layerGroup()
+    const buildingLayer = L.layerGroup()
 
-  buildings.forEach((building) => {
-    const positions = building.geometry.coordinates.map((polygon) =>
-      polygon.map((ring) => ring.map(toLeafletCoordinates)),
-    )
+    // Keep track of building markers separately while creating the layer.
+    const buildingMarkers: FocusableFeatureMarker[] = []
 
-    L.polygon(positions, {
-      color: '#64748b',
-      weight: 1,
-      opacity: 0.75,
-      fillColor: '#94a3b8',
-      fillOpacity: 0.12,
-      interactive: true,
+    buildings.forEach((building) => {
+      // Draw each polygon belonging to this building.
+      const buildingBounds = L.latLngBounds([])
+
+      const buildingPolygons: L.Polygon[] = []
+
+      building.geometry.coordinates.forEach((polygonCoordinates) => {
+        const positions = polygonCoordinates.map((ring) =>
+          ring.map(toLeafletCoordinates),
+        )
+
+        const polygon = L.polygon(positions, {
+          color: '#64748b',
+          weight: 1,
+          opacity: 0.75,
+          fillColor: '#94a3b8',
+          fillOpacity: 0.12,
+          interactive: true,
+        }).bindTooltip(building.name)
+
+        // The footprint is visual only for keyboard and screen-reader
+        // navigation. The separate marker provides its accessible label.
+        polygon.on('add', () => {
+          const element = polygon.getElement()
+
+          if (!element) return
+
+          element.setAttribute('aria-hidden', 'true')
+          element.setAttribute('tabindex', '-1')
+          element.removeAttribute('role')
+        })
+
+        polygon.addTo(buildingLayer)
+        buildingPolygons.push(polygon)
+
+        // Combine the bounds of all polygons belonging to this building.
+        buildingBounds.extend(polygon.getBounds())
+      })
+      // Create a marker that represents the building for keyboard users.
+      const marker = L.marker(buildingBounds.getCenter(), {
+        interactive: true,
+        keyboard: false,
+        icon: L.divIcon({
+          className: 'building-focus-icon',
+          html: '<span aria-hidden="true"></span>',
+          iconSize: [1, 1],
+          iconAnchor: [0, 0],
+        }),
+      }).bindTooltip(building.name)
+
+      // Highlight the entire building when its keyboard marker receives focus.
+      const highlightBuilding = () => {
+        buildingPolygons.forEach((polygon) => {
+          polygon.setStyle({
+            color: '#2563eb',
+            weight: 3,
+            opacity: 1,
+            fillOpacity: 0.12,
+          })
+
+          polygon.bringToFront()
+        })
+      }
+
+      // Restore the building's normal appearance when focus leaves.
+      const resetBuildingHighlight = () => {
+        buildingPolygons.forEach((polygon) => {
+          polygon.setStyle({
+            color: '#64748b',
+            weight: 1,
+            opacity: 0.75,
+            fillColor: '#94a3b8',
+            fillOpacity: 0.12,
+          })
+        })
+      }
+
+      let markerElement: HTMLElement | null = null
+
+      marker.on('add', () => {
+        const element = marker.getElement()
+
+        if (!element) return
+
+        markerElement = element
+
+        element.removeAttribute('role')
+        element.removeAttribute('aria-roledescription')
+        element.setAttribute('aria-label', building.name)
+        element.setAttribute('tabindex', '-1')
+
+        element.addEventListener('focus', highlightBuilding)
+        element.addEventListener('blur', resetBuildingHighlight)
+      })
+
+      marker.on('remove', () => {
+        if (!markerElement) return
+
+        markerElement.removeEventListener('focus', highlightBuilding)
+        markerElement.removeEventListener('blur', resetBuildingHighlight)
+
+        markerElement = null
+        resetBuildingHighlight()
+      })
+
+      marker.addTo(buildingLayer)
+
+      // Register this building with the existing focus-management system.
+      buildingMarkers.push({
+        marker,
+        bounds: buildingBounds,
+        layer: 'buildings',
+      })
     })
-      .bindTooltip(building.name)
-      .addTo(buildingLayer)
-  })
+    buildingLayer.addTo(map)
+    buildingLayerRef.current = buildingLayer
 
-  buildingLayer.addTo(map)
-  buildingLayerRef.current = buildingLayer
+    // Add the building markers to the shared focus-management list.
+    featureMarkersRef.current = [
+      ...featureMarkersRef.current.filter(
+        (item) => item.layer !== 'buildings',
+      ),
+      ...buildingMarkers,
+    ]
 
-  return () => {
-    buildingLayer.removeFrom(map)
+    // Update which buildings can receive keyboard focus.
+    updateFocusableMarkers()
 
-    if (buildingLayerRef.current === buildingLayer) {
-      buildingLayerRef.current = null
+    return () => {
+      buildingLayer.removeFrom(map)
+
+      if (buildingLayerRef.current === buildingLayer) {
+        buildingLayerRef.current = null
+      }
+
+      featureMarkersRef.current = featureMarkersRef.current.filter(
+        (item) => item.layer !== 'buildings',
+      )
     }
-  }
-}, [mapReady, buildings])
+  }, [mapReady, buildings])
 
   // Create the Leaflet map and its base tile layer.
   useEffect(() => {
@@ -268,16 +386,16 @@ useEffect(() => {
   }
 
   const hideShapeFromScreenReader = (layer: L.Layer) => {
-  if (!('getElement' in layer)) return
+    if (!('getElement' in layer)) return
 
-  const element = (layer as L.Path).getElement()
+    const element = (layer as L.Path).getElement()
 
-  if (!element) return
+    if (!element) return
 
-  element.setAttribute('aria-hidden', 'true')
-  element.setAttribute('tabindex', '-1')
-  element.removeAttribute('role')
-}
+    element.setAttribute('aria-hidden', 'true')
+    element.setAttribute('tabindex', '-1')
+    element.removeAttribute('role')
+  }
 
   // Build all accessibility feature layers from the Supabase records.
   useEffect(() => {
@@ -294,7 +412,7 @@ useEffect(() => {
       interactive: true,
     })
 
-    const layerGroups: Record<FeatureLayer, L.LayerGroup> = {
+    const layerGroups: Record<MapLayer, L.LayerGroup> = {
       'no-go': L.layerGroup(),
       'lime-parking': L.layerGroup(),
       terrain: L.layerGroup(),
@@ -416,15 +534,25 @@ useEffect(() => {
       }
     })
 
-    // Replace the old overlays with the newly created database-driven ones.
+    // Remove the previous accessibility feature overlays.
     Object.values(overlaysRef.current).forEach((layer) => {
       layer?.removeFrom(map)
     })
 
+    // Replace the accessibility feature layers.
     overlaysRef.current = layerGroups
-    featureMarkersRef.current = featureMarkers
 
-    // Only display layers the user has selected.
+    // Preserve the building markers when accessibility features reload.
+    const buildingMarkers = featureMarkersRef.current.filter(
+      (item) => item.layer === 'buildings',
+    )
+
+    featureMarkersRef.current = [
+      ...featureMarkers,
+      ...buildingMarkers,
+    ]
+
+    // Only display the accessibility layers selected by the user.
     Object.entries(layerGroups).forEach(([key, layer]) => {
       if (activeLayers.includes(key as MapLayer)) {
         layer.addTo(map)
