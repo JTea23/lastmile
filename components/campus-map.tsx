@@ -502,12 +502,13 @@ export function CampusMap({
 
         hideShapeFromScreenReader(line)
 
-        // Add a symbol marker at the approximate midpoint of the line.
-        if (positions.length > 0) {
-          const middle = positions[Math.floor(positions.length / 2)]
+        // Add a symbol marker at the approximate midpoint of the line. Commented out for now
+        // because the symbols for inclines are overwhelming
+        // if (positions.length > 0) {
+        //   const middle = positions[Math.floor(positions.length / 2)]
 
-          addFeatureMarker(middle, line.getBounds())
-        }
+        //   addFeatureMarker(middle, line.getBounds())
+        // }
       }
 
       if (geometry.type === 'Polygon') {
