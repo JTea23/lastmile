@@ -70,12 +70,13 @@ export function CampusMap({
   const leafletModuleRef = useRef<typeof import('leaflet') | null>(null)
   const buildingLayerRef = useRef<L.LayerGroup | null>(null)
 
-  const overlaysRef = useRef<Record<MapLayer, L.LayerGroup>>({
-    'no-go': null as unknown as L.LayerGroup,
-    'lime-parking': null as unknown as L.LayerGroup,
-    terrain: null as unknown as L.LayerGroup,
-    parking: null as unknown as L.LayerGroup,
-  })
+const overlaysRef = useRef<Record<MapLayer, L.LayerGroup>>({
+  'no-go': null as unknown as L.LayerGroup,
+  'lime-parking': null as unknown as L.LayerGroup,
+  stairs: null as unknown as L.LayerGroup,
+  slopes: null as unknown as L.LayerGroup,
+  parking: null as unknown as L.LayerGroup,
+})
 
   // Keep track of feature markers and their actual geographic bounds.
   const featureMarkersRef = useRef<FocusableFeatureMarker[]>([])
@@ -412,12 +413,13 @@ export function CampusMap({
       interactive: true,
     })
 
-    const layerGroups: Record<MapLayer, L.LayerGroup> = {
-      'no-go': L.layerGroup(),
-      'lime-parking': L.layerGroup(),
-      terrain: L.layerGroup(),
-      parking: L.layerGroup(),
-    }
+const layerGroups: Record<MapLayer, L.LayerGroup> = {
+  'no-go': L.layerGroup(),
+  'lime-parking': L.layerGroup(),
+  stairs: L.layerGroup(),
+  slopes: L.layerGroup(),
+  parking: L.layerGroup(),
+}
 
     const featureMarkers: FocusableFeatureMarker[] = []
 
